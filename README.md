@@ -24,6 +24,12 @@ The demo uses a bundled fixed Python worker to write a fixed text file, commits 
 
 The demo requires POSIX, Python 3 and trusted `/usr/bin/git`. It runs with the ordinary user's privileges. Each child receives a newly constructed environment without inherited credentials, Git configuration, SSH agent or user PATH; Git system/global config and templates are disabled, hooks point to an empty private directory, and no remote operation is invoked. The checker has its own fixed expectation rather than trusting worker output. There are no background processes. This is a narrowly scoped demo, not a security boundary against an attacker who can alter the plugin files, Python, Git, or the user's account.
 
+### Local swarm demonstration
+
+Run `hermes proctor swarm-demo` for two bounded, fixed coding workers executing concurrently in separate temporary Git worktrees. These are **local demonstration scripts, not production AI workers**. They generate two fixed, disjoint files from bundled inputs; they accept no user-defined commands or code. The orchestrator verifies each committed path, applies the two worker commits in fixed order to a disposable base, and runs a separate bundled checker against the exact combined commit's entire tree, file modes and bytes. It prints both worker commit SHAs and the combined commit SHA only after the check passes. Worker errors, conflicting changes, check errors and timeouts fail closed. All worktrees and Git objects are deleted afterward; the SHAs are identifiers, not persistent artifacts. No production branch is merged, no live ledger, model credentials, agents or network are used.
+
+The same environment and Git-hook precautions and trust limitations described above apply: the bundled scripts, interpreter, Git and user account must be trusted; this is not a sandbox or proof of production orchestration. Two concurrent workers and per-process timeouts are fixed; they are not configuration knobs.
+
 `status` reports a missing receipt and exits 1 until a trusted operator provides one. A valid receipt is an operator claim, **not a cryptographic attestation, live health check, or independent proof of a worker run**.
 
 ### Host-isolation fallback
@@ -32,6 +38,7 @@ Hermes skips `register_cli_command` when `plugins.isolation: host`; do not chang
 
 ```sh
 python3 -I "$HERMES_HOME/plugins/proctor/__init__.py" demo
+python3 -I "$HERMES_HOME/plugins/proctor/__init__.py" swarm-demo
 python3 -I "$HERMES_HOME/plugins/proctor/__init__.py" status
 ```
 

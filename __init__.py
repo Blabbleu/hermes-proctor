@@ -110,16 +110,89 @@ def demo():
         return commit
 
 
+def swarm_demo():
+    """Run two fixed workers in parallel, then check their combined commit."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    git = '/usr/bin/git'
+    if not os.path.isfile(git) or not os.access(git, os.X_OK):
+        raise RuntimeError('swarm demo requires trusted Git at /usr/bin/git')
+    bundle = Path(__file__).resolve().parent
+    try:
+        with tempfile.TemporaryDirectory(prefix='hermes-proctor-swarm-') as temp:
+            base = Path(temp)
+            repo, hooks, template, home = (base / n for n in ('repo', 'hooks', 'template', 'home'))
+            for directory in (repo, hooks, template, home):
+                directory.mkdir(mode=0o700)
+            env = {'PATH': '/usr/bin:/bin', 'HOME': str(home), 'XDG_CONFIG_HOME': str(home),
+                   'LC_ALL': 'C', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
+                   'GIT_CONFIG_SYSTEM': '/dev/null', 'GIT_ATTR_NOSYSTEM': '1',
+                   'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_COUNT': '0',
+                   'GIT_AUTHOR_NAME': 'Proctor Swarm', 'GIT_AUTHOR_EMAIL': 'swarm@localhost',
+                   'GIT_COMMITTER_NAME': 'Proctor Swarm', 'GIT_COMMITTER_EMAIL': 'swarm@localhost',
+                   'GIT_AUTHOR_DATE': '2000-01-01T00:00:00+0000',
+                   'GIT_COMMITTER_DATE': '2000-01-01T00:00:00+0000'}
+            git_base = [git, '-c', 'core.hooksPath=' + str(hooks), '-c', 'commit.gpgSign=false',
+                        '-c', 'core.fsmonitor=false', '--no-replace-objects']
+            def run(command, cwd=repo):
+                return subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      check=True, timeout=15).stdout
+            def g(*args, cwd=repo):
+                return run(git_base + list(args), cwd)
+            def sha(cwd):
+                value = g('rev-parse', '--verify', 'HEAD', cwd=cwd).decode('ascii').strip()
+                if not re.fullmatch(r'[0-9a-f]{40}', value):
+                    raise ValueError('unexpected Git object format')
+                return value
+            g('init', '--quiet', '--template=' + str(template))
+            g('commit', '--quiet', '--allow-empty', '-m', 'Swarm base')
+            base_sha = sha(repo)
+            lanes = ('alpha', 'beta')
+            for lane in lanes:
+                g('worktree', 'add', '--quiet', '--detach', str(base / lane), base_sha)
+            def worker(lane):
+                worktree = base / lane
+                run([sys.executable, '-I', str(bundle / 'swarm_worker.py'), lane], worktree)
+                g('add', '--', lane + '.py', cwd=worktree)
+                g('commit', '--quiet', '-m', 'Worker ' + lane, cwd=worktree)
+                result = sha(worktree)
+                if g('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', base_sha, result,
+                     cwd=worktree) != (lane + '.py\0').encode('ascii'):
+                    raise ValueError('worker modified unexpected paths')
+                return result
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(worker, lane) for lane in lanes]
+                commits = [future.result() for future in futures]
+            # Apply only disjoint committed changes, in fixed lane order, to the base.
+            for commit in commits:
+                g('cherry-pick', '--quiet', commit)
+            combined = sha(repo)
+            check = run([sys.executable, '-I', str(bundle / 'swarm_check.py'), git, combined, str(hooks)])
+            if check != b'PASS: independent combined-tree check\n':
+                raise ValueError('unexpected check output')
+    except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as exc:
+        raise RuntimeError('local swarm demonstration failed; no result accepted') from exc
+    print('LOCAL SWARM DEMONSTRATION — fixed local workers, not production AI workers')
+    for lane, commit in zip(lanes, commits):
+        print('Worker ' + lane + ' commit: ' + commit)
+    print('Combined commit: ' + combined)
+    print(check.decode('ascii').strip())
+    print('Temporary worktrees and repository removed after this command.')
+    return combined
+
+
 def setup_cli(parser):
     sub = parser.add_subparsers(dest='proctor_action', required=True)
     sub.add_parser('status', help='Read the operator-provided sample receipt')
     sub.add_parser('demo', help='Run the fixed, disposable local sample')
+    sub.add_parser('swarm-demo', help='Run the fixed local parallel swarm demonstration')
 
 
 def run_cli(args):
-    if args.proctor_action == 'demo':
+    if args.proctor_action in ('demo', 'swarm-demo'):
         try:
-            demo()
+            (demo if args.proctor_action == 'demo' else swarm_demo)()
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
             raise SystemExit(1)
@@ -145,9 +218,9 @@ def register(ctx):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='Proctor local sample and receipt viewer')
-    parser.add_argument('action', choices=('demo', 'status'))
+    parser.add_argument('action', choices=('demo', 'swarm-demo', 'status'))
     args = parser.parse_args()
-    if args.action == 'demo':
-        run_cli(argparse.Namespace(proctor_action='demo'))
+    if args.action in ('demo', 'swarm-demo'):
+        run_cli(argparse.Namespace(proctor_action=args.action))
     else:
         show_status(Path(os.environ.get('HERMES_HOME') or Path.home() / '.hermes'))

@@ -26,3 +26,4 @@ jobs:
           hermes plugins validate "$GITHUB_WORKSPACE" --install-deps
           hermes plugins install "https://github.com/$GITHUB_REPOSITORY" --ref "$GITHUB_SHA" --enable
           hermes proctor demo
+          hermes proctor swarm-demo
