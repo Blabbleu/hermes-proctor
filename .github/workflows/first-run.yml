@@ -1,0 +1,28 @@
+name: Fresh Hermes install
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  try-plugin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HERMES_PIN: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d # Hermes v1.0.0
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run plugin tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Install pinned Hermes without model setup or services
+        run: |
+          set -eu
+          curl -fsSL "https://raw.githubusercontent.com/NousResearch/hermes-agent/$HERMES_PIN/scripts/install.sh" -o "$RUNNER_TEMP/install-hermes.sh"
+          bash "$RUNNER_TEMP/install-hermes.sh" --commit "$HERMES_PIN" --non-interactive --no-gateway-service --skip-browser --skip-computer-use
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install this public commit and run the sample
+        run: |
+          set -eu
+          hermes plugins validate "$GITHUB_WORKSPACE" --install-deps
+          hermes plugins install "https://github.com/$GITHUB_REPOSITORY" --ref "$GITHUB_SHA" --enable
+          hermes proctor demo
